@@ -8,6 +8,7 @@ few patches on top of a release tag and is rebased onto new releases.
 
 | Branch | What | Files |
 |---|---|---|
+| (build fix) | The v0.16.27 tag pins `opentelemetry*` to `github.com/stalwartlabs/opentelemetry-rust`, which is not publicly reachable, so the published source does not build. Switched to the crates.io releases 0.33.x. That fork adds public constructors the releases lack: OTLP **log** export now creates records through an `SdkLogger` (still works); OTLP **metrics push** is skipped and reported (`OtelMetricsExporterError`). Stalwart's own metrics, traces and web UI are unaffected. | `crates/common/Cargo.toml`, `Cargo.lock`, `crates/common/src/telemetry/{metrics,tracers}/otel.rs` |
 | `mindoo/server-headers` | The MTA hook request carries the headers this server adds (`Received`, `Authentication-Results`, `Received-SPF`, `X-Spam-Result`, `X-Spam-Score`) in `message.serverHeaders`, a field upstream already defines but always leaves empty. Same raw form as `message.headers`. | `crates/smtp/src/inbound/hooks/message.rs` (+ unit test), the five `run_mta_hooks` call sites in `crates/smtp/src/inbound/` |
 
 All touched files are `AGPL-3.0-only OR LicenseRef-SEL`. Nothing under the
