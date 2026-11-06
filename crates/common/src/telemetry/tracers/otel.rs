@@ -186,9 +186,19 @@ where
 
 impl OtelTracer {
     fn build_log_record(&self, event: &Event<EventDetails>) -> SdkLogRecord {
-        use opentelemetry::logs::LogRecord;
+        use opentelemetry::logs::{LogRecord, Logger, LoggerProvider};
 
-        let mut record = SdkLogRecord::new();
+        // Mindoo build: the public opentelemetry_sdk creates records only
+        // through a logger (SdkLogRecord::new is crate-private there). The
+        // provider has no processor; the record is exported by log_exporter
+        // below as before.
+        static RECORDS: std::sync::LazyLock<opentelemetry_sdk::logs::SdkLogger> =
+            std::sync::LazyLock::new(|| {
+                opentelemetry_sdk::logs::SdkLoggerProvider::builder()
+                    .build()
+                    .logger("stalwart")
+            });
+        let mut record = RECORDS.create_log_record();
         record.set_event_name(event.inner.typ.as_str());
         record.set_severity_number(match event.inner.level {
             Level::Trace => Severity::Trace,
