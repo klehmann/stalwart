@@ -607,7 +607,12 @@ impl<T: SessionStream> Session<T> {
 
         // Run MTA Hooks
         match self
-            .run_mta_hooks(Stage::Data, (&auth_message).into(), message_id.into())
+            .run_mta_hooks(
+                Stage::Data,
+                (&auth_message).into(),
+                message_id.into(),
+                Some(headers.as_slice()),
+            )
             .await
         {
             Ok(modifications_) => {

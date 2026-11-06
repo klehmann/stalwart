@@ -32,6 +32,7 @@ impl<T: SessionStream> Session<T> {
         stage: Stage,
         message: Option<&AuthenticatedMessage<'_>>,
         queue_id: Option<QueueId>,
+        server_headers: Option<&[u8]>,
     ) -> Result<Vec<Modification>, FilterResponse> {
         let mta_hooks = &self.server.core.smtp.session.hooks;
         if mta_hooks.is_empty() {
@@ -51,7 +52,10 @@ impl<T: SessionStream> Session<T> {
             }
 
             let time = Instant::now();
-            match self.run_mta_hook(stage, mta_hook, message, queue_id).await {
+            match self
+                .run_mta_hook(stage, mta_hook, message, queue_id, server_headers)
+                .await
+            {
                 Ok(response) => {
                     trc::event!(
                         MtaHook(match response.action {
@@ -174,6 +178,7 @@ impl<T: SessionStream> Session<T> {
         mta_hook: &MTAHook,
         message: Option<&AuthenticatedMessage<'_>>,
         queue_id: Option<QueueId>,
+        server_headers: Option<&[u8]>,
     ) -> Result<Response, String> {
         // Build request
         let (tls_version, tls_cipher) = self.stream.tls_version_and_cipher();
@@ -241,13 +246,55 @@ impl<T: SessionStream> Session<T> {
                         )
                     })
                     .collect(),
-                server_headers: vec![],
+                // Headers this server adds to the message (Received,
+                // Authentication-Results, Received-SPF, spam filter results),
+                // in the same raw form as `headers`.
+                server_headers: server_headers.map(split_raw_headers).unwrap_or_default(),
                 contents: String::from_utf8_lossy(message.raw_body()).into_owned(),
                 size: message.raw_message().len(),
             }),
         };
 
         send_mta_hook_request(mta_hook, request).await
+    }
+}
+
+/// Splits a raw header block into `(name, value)` pairs, the value raw as in
+/// `Message::headers`: everything after the colon, folding and the final CRLF
+/// included.
+pub(crate) fn split_raw_headers(raw: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(raw);
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with([' ', '\t']) {
+            if let Some((_, value)) = headers.last_mut() {
+                value.push_str(line);
+            }
+        } else if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.to_string(), value.to_string()));
+        }
+    }
+    headers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_raw_headers;
+
+    #[test]
+    fn splits_server_headers_keeping_raw_values() {
+        let raw = b"Received: from a (b [192.0.2.1])\r\n\tby mx.example.org (Stalwart SMTP) with ESMTP id 1;\r\n\tFri, 6 Nov 2026 18:55:32 +0000\r\nAuthentication-Results: mx.example.org;\r\n\tspf=pass smtp.mailfrom=x@example.net\r\nX-Spam-Score: ham, score=0.10\r\n";
+        let headers = split_raw_headers(raw);
+        assert_eq!(
+            headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            ["Received", "Authentication-Results", "X-Spam-Score"]
+        );
+        assert_eq!(
+            headers[0].1,
+            " from a (b [192.0.2.1])\r\n\tby mx.example.org (Stalwart SMTP) with ESMTP id 1;\r\n\tFri, 6 Nov 2026 18:55:32 +0000\r\n"
+        );
+        assert_eq!(headers[2].1, " ham, score=0.10\r\n");
+        assert!(split_raw_headers(b"").is_empty());
     }
 }
 
