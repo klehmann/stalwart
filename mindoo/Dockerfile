@@ -30,7 +30,7 @@ RUN mv "/build/target/$(cat /target.txt)/release" "/output"
 
 # Unit tests of the patched crate, without the full integration suite.
 FROM builder AS test
-RUN RUSTFLAGS="$(cat /flags.txt)" cargo test --target "$(cat /target.txt)" --release -p smtp --no-default-features --lib split_raw_headers
+RUN RUSTFLAGS="$(cat /flags.txt)" cargo test --target "$(cat /target.txt)" --release -p smtp --no-default-features --features test_mode --lib splits_server_headers
 
 FROM docker.io/debian:trixie-slim
 RUN export DEBIAN_FRONTEND=noninteractive && \
