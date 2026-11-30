@@ -81,6 +81,13 @@ impl ParseHttp for Server {
         mut req: HttpRequest,
         session: HttpSessionData,
     ) -> trc::Result<HttpResponse> {
+        // Mindoo patch: public free/busy links of the MindooMail gateway (mindoo_freebusy.rs).
+        if let Some(response) =
+            crate::mindoo_freebusy::forward(req.method(), req.uri().path(), req.uri().query()).await
+        {
+            return Ok(response);
+        }
+
         let mut path = req.uri().path().split('/');
         path.next();
 

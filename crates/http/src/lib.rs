@@ -9,6 +9,7 @@
 pub mod api;
 pub mod auth;
 pub mod form;
+pub mod mindoo_freebusy;
 pub mod request;
 
 use common::Inner;
