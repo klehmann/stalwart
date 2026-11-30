@@ -12,7 +12,8 @@
 //! HTTPS listener, so the link uses the MX host name and the certificate
 //! Stalwart already has. Nothing else is forwarded: the path must be
 //! `/freebusy/` followed by 32 lowercase hex characters and `.ics`, only GET
-//! and HEAD, no query string, no request body, and only a few response
+//! and HEAD, no query string except `as=freebusy` (VFREEBUSY instead of
+//! events), no request body, and only a few response
 //! headers come back. The forward runs before `allowedEndpoints`, which the
 //! gateway keeps at `/.well-known/mta-sts.txt` for everything else.
 
@@ -62,10 +63,15 @@ pub fn feed_file(path: &str) -> Option<&str> {
 pub async fn forward(method: &Method, path: &str, query: Option<&str>) -> Option<HttpResponse> {
     let upstream = upstream()?;
     let file = feed_file(path)?;
-    if !matches!(*method, Method::GET | Method::HEAD) || query.is_some_and(|q| !q.is_empty()) {
+    let query = match query.unwrap_or_default() {
+        "" => "",
+        "as=freebusy" => "?as=freebusy",
+        _ => return Some(HttpResponse::new(StatusCode::NOT_FOUND)),
+    };
+    if !matches!(*method, Method::GET | Method::HEAD) {
         return Some(HttpResponse::new(StatusCode::NOT_FOUND));
     }
-    let url = format!("{upstream}{PREFIX}{file}");
+    let url = format!("{upstream}{PREFIX}{file}{query}");
     let response = match client().get(&url).send().await {
         Ok(response) => response,
         Err(_) => return Some(HttpResponse::new(StatusCode::BAD_GATEWAY)),
