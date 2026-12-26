@@ -12,9 +12,15 @@
 //! HTTPS listener, so the link uses the MX host name and the certificate
 //! Stalwart already has. Nothing else is forwarded: the path must be
 //! `/freebusy/` followed by 32 lowercase hex characters and `.ics`, only GET
-//! and HEAD, no query string, no request body, and only a few response
+//! and HEAD, no query string except `as=freebusy` (VFREEBUSY instead of
+//! events), no request body, and only a few response
 //! headers come back. The forward runs before `allowedEndpoints`, which the
 //! gateway keeps at `/.well-known/mta-sts.txt` for everything else.
+//!
+//! Every answer allows any origin (CORS), also the 404 of a link that ran out:
+//! calendars that run in a browser, like Haven's, could not subscribe to the
+//! link otherwise. The token in the path is the only key, no cookie or login
+//! is involved, so this opens nothing to a web page that lacks the link.
 
 use http_proto::HttpResponse;
 use hyper::{Method, StatusCode, header};
@@ -57,18 +63,28 @@ pub fn feed_file(path: &str) -> Option<&str> {
     .then_some(file)
 }
 
+/// An answer any web page may read (see the module comment).
+fn reply(status: StatusCode) -> HttpResponse {
+    HttpResponse::new(status).with_header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+}
+
 /// Forwards a free/busy request to the gateway, or None when this request is not one
 /// (or forwarding is not configured).
 pub async fn forward(method: &Method, path: &str, query: Option<&str>) -> Option<HttpResponse> {
     let upstream = upstream()?;
     let file = feed_file(path)?;
-    if !matches!(*method, Method::GET | Method::HEAD) || query.is_some_and(|q| !q.is_empty()) {
-        return Some(HttpResponse::new(StatusCode::NOT_FOUND));
+    let query = match query.unwrap_or_default() {
+        "" => "",
+        "as=freebusy" => "?as=freebusy",
+        _ => return Some(reply(StatusCode::NOT_FOUND)),
+    };
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return Some(reply(StatusCode::NOT_FOUND));
     }
-    let url = format!("{upstream}{PREFIX}{file}");
+    let url = format!("{upstream}{PREFIX}{file}{query}");
     let response = match client().get(&url).send().await {
         Ok(response) => response,
-        Err(_) => return Some(HttpResponse::new(StatusCode::BAD_GATEWAY)),
+        Err(_) => return Some(reply(StatusCode::BAD_GATEWAY)),
     };
     let status =
         StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -82,20 +98,20 @@ pub async fn forward(method: &Method, path: &str, query: Option<&str>) -> Option
         } else {
             StatusCode::BAD_GATEWAY
         };
-        return Some(HttpResponse::new(status));
+        return Some(reply(status));
     }
     let body = match response.bytes().await {
         Ok(body) if body.len() <= MAX_BODY => body,
-        _ => return Some(HttpResponse::new(StatusCode::BAD_GATEWAY)),
+        _ => return Some(reply(StatusCode::BAD_GATEWAY)),
     };
-    let reply = HttpResponse::new(StatusCode::OK)
+    let answer = reply(StatusCode::OK)
         .with_content_type("text/calendar; charset=utf-8")
         .with_header(header::CACHE_CONTROL, "private, max-age=300")
         .with_header("x-robots-tag", "noindex");
     Some(if *method == Method::HEAD {
-        reply
+        answer
     } else {
-        reply.with_binary_body(body.to_vec())
+        answer.with_binary_body(body.to_vec())
     })
 }
 
